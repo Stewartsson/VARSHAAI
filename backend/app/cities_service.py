@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any
 import numpy as np
 from .data_sources.weather import get_weather, _get_baseline_weather
@@ -127,25 +128,34 @@ CITIES_METADATA = {
 
 
 def _calculate_city_risk(precipitation_mm: float) -> dict[str, Any]:
-    """Calculate flood risk classification based on precipitation."""
+    """Calculate flood risk classification based on calibrated IMD rainfall thresholds."""
     p = float(precipitation_mm)
-    if p >= 64.5:
+    if p >= 35.0:
+        return {
+            "level": "RED",
+            "code": 3,
+            "label": "Severe Cloudburst Warning / Flash-Flood Risk",
+            "max_depth_m": round(0.35 + (p - 35.0) * 0.012, 2),
+            "flooded_fraction": round(min(0.85, 0.30 + (p - 35.0) * 0.01), 2),
+            "confidence": 0.92,
+        }
+    elif p >= 15.0:
         return {
             "level": "ORANGE",
             "code": 2,
-            "label": "Flood Warning / Severe Rainfall",
-            "max_depth_m": round(0.15 + (p - 64.5) * 0.005, 2),
-            "flooded_fraction": round(min(0.75, 0.25 + (p - 64.5) * 0.01), 2),
-            "confidence": 0.88,
+            "label": "Heavy Rain Alert / Localized Waterlogging",
+            "max_depth_m": round(0.14 + (p - 15.0) * 0.01, 2),
+            "flooded_fraction": round(min(0.45, 0.14 + (p - 15.0) * 0.008), 2),
+            "confidence": 0.89,
         }
-    elif p >= 15.5:
+    elif p >= 2.5:
         return {
             "level": "YELLOW",
             "code": 1,
-            "label": "Flood Watch / Be Prepared",
-            "max_depth_m": round(0.04 + (p - 15.5) * 0.002, 2),
-            "flooded_fraction": 0.08,
-            "confidence": 0.82,
+            "label": "Active Rain Showers / Drainage Watch",
+            "max_depth_m": round(0.03 + (p - 2.5) * 0.006, 2),
+            "flooded_fraction": 0.05,
+            "confidence": 0.90,
         }
     else:
         return {
@@ -154,75 +164,80 @@ def _calculate_city_risk(precipitation_mm: float) -> dict[str, Any]:
             "label": "Normal / No Significant Flood Risk",
             "max_depth_m": 0.0,
             "flooded_fraction": 0.0,
-            "confidence": 0.94,
+            "confidence": 0.96,
+        }
+
+
+async def _fetch_single_city_summary(city_id: str, meta: dict[str, Any]) -> dict[str, Any]:
+    try:
+        weather = await get_weather(meta["lat"], meta["lon"])
+        current = weather.get("current", {})
+        hourly = weather.get("hourly", {})
+
+        eff_p = float(current.get("effective_rainfall_mm") or 0.0)
+        current_p = float(current.get("precipitation") or 0.0)
+        hourly_p = hourly.get("precipitation", [])
+        max_3h_p = max([float(x or 0.0) for x in hourly_p[:3]]) if hourly_p else 0.0
+        effective_rain = round(max(eff_p, current_p, max_3h_p), 2)
+
+        risk_eval = _calculate_city_risk(effective_rain)
+
+        return {
+            "id": city_id,
+            "name": meta["name"],
+            "state": meta["state"],
+            "lat": meta["lat"],
+            "lon": meta["lon"],
+            "radar_name": meta["radar"]["name"],
+            "radar_band": meta["radar"]["band"],
+            "radar_status": meta["radar"]["status"],
+            "providers": weather.get("providers"),
+            "data_source": weather.get("source"),
+            "current_weather": {
+                "temperature_c": current.get("temperature_2m"),
+                "humidity_percent": current.get("relative_humidity_2m"),
+                "precipitation_mm": round(max(eff_p, current_p), 2),
+                "rain_mm": current.get("rain", 0.0),
+                "wind_speed_kmh": current.get("wind_speed_10m"),
+                "pressure_hpa": current.get("surface_pressure"),
+                "observed_at": current.get("time"),
+            },
+            "risk": risk_eval,
+            "hotspot_count": len(meta["hotspots"]),
+        }
+    except Exception:
+        fallback_w = _get_baseline_weather(meta["lat"], meta["lon"])
+        cur_fb = fallback_w.get("current", {})
+        return {
+            "id": city_id,
+            "name": meta["name"],
+            "state": meta["state"],
+            "lat": meta["lat"],
+            "lon": meta["lon"],
+            "radar_name": meta["radar"]["name"],
+            "radar_band": meta["radar"]["band"],
+            "radar_status": meta["radar"]["status"],
+            "current_weather": {
+                "temperature_c": cur_fb.get("temperature_2m", 26.0),
+                "humidity_percent": cur_fb.get("relative_humidity_2m", 60),
+                "precipitation_mm": cur_fb.get("precipitation", 0.0),
+                "rain_mm": cur_fb.get("rain", 0.0),
+                "wind_speed_kmh": cur_fb.get("wind_speed_10m", 10.0),
+                "pressure_hpa": cur_fb.get("surface_pressure", 1013.0),
+                "observed_at": cur_fb.get("time"),
+            },
+            "risk": _calculate_city_risk(cur_fb.get("precipitation", 0.0)),
+            "hotspot_count": len(meta["hotspots"]),
         }
 
 
 async def get_all_cities_summary() -> list[dict[str, Any]]:
-    """Return live summary of all 5 major metros."""
-    results = []
-
-    for city_id, meta in CITIES_METADATA.items():
-        try:
-            weather = await get_weather(meta["lat"], meta["lon"])
-            current = weather.get("current", {})
-            hourly = weather.get("hourly", {})
-
-            current_p = float(current.get("precipitation") or 0.0)
-            hourly_p = hourly.get("precipitation", [])
-            max_3h_p = max([float(x or 0.0) for x in hourly_p[:3]]) if hourly_p else 0.0
-            effective_rain = max(current_p, max_3h_p)
-
-            risk_eval = _calculate_city_risk(effective_rain)
-
-            results.append({
-                "id": city_id,
-                "name": meta["name"],
-                "state": meta["state"],
-                "lat": meta["lat"],
-                "lon": meta["lon"],
-                "radar_name": meta["radar"]["name"],
-                "radar_band": meta["radar"]["band"],
-                "radar_status": meta["radar"]["status"],
-                "current_weather": {
-                    "temperature_c": current.get("temperature_2m"),
-                    "humidity_percent": current.get("relative_humidity_2m"),
-                    "precipitation_mm": current_p,
-                    "rain_mm": current.get("rain", 0.0),
-                    "wind_speed_kmh": current.get("wind_speed_10m"),
-                    "pressure_hpa": current.get("surface_pressure"),
-                    "observed_at": current.get("time"),
-                },
-                "risk": risk_eval,
-                "hotspot_count": len(meta["hotspots"]),
-            })
-        except Exception:
-            # Fallback safe with coordinate-matched city baseline
-            fallback_w = _get_baseline_weather(meta["lat"], meta["lon"])
-            cur_fb = fallback_w.get("current", {})
-            results.append({
-                "id": city_id,
-                "name": meta["name"],
-                "state": meta["state"],
-                "lat": meta["lat"],
-                "lon": meta["lon"],
-                "radar_name": meta["radar"]["name"],
-                "radar_band": meta["radar"]["band"],
-                "radar_status": meta["radar"]["status"],
-                "current_weather": {
-                    "temperature_c": cur_fb.get("temperature_2m", 26.0),
-                    "humidity_percent": cur_fb.get("relative_humidity_2m", 60),
-                    "precipitation_mm": cur_fb.get("precipitation", 0.0),
-                    "rain_mm": cur_fb.get("rain", 0.0),
-                    "wind_speed_kmh": cur_fb.get("wind_speed_10m", 10.0),
-                    "pressure_hpa": cur_fb.get("surface_pressure", 1013.0),
-                    "observed_at": cur_fb.get("time"),
-                },
-                "risk": _calculate_city_risk(cur_fb.get("precipitation", 0.0)),
-                "hotspot_count": len(meta["hotspots"]),
-            })
-
-    return results
+    """Return parallel live summary of all 5 major metros."""
+    tasks = [
+        _fetch_single_city_summary(city_id, meta)
+        for city_id, meta in CITIES_METADATA.items()
+    ]
+    return list(await asyncio.gather(*tasks))
 
 
 async def get_city_detail(city_id: str) -> dict[str, Any]:
@@ -252,12 +267,16 @@ async def get_city_detail(city_id: str) -> dict[str, Any]:
         })
 
     max_rain_48h = max([t["precipitation_mm"] for t in timeline]) if timeline else 0.0
-    effective_rain = round(max(eff_val, current_p, current_r + current_s, max_rain_48h), 2)
-    risk_eval = _calculate_city_risk(effective_rain)
+    max_3h_p = max([t["precipitation_mm"] for t in timeline[:3]]) if timeline else 0.0
+    now_rain = round(max(eff_val, current_p, current_r + current_s, max_3h_p), 2)
+    risk_eval = _calculate_city_risk(now_rain)
 
     return {
         "status": "success",
         "city": meta,
+        "providers": weather.get("providers"),
+        "openweather": weather.get("openweather"),
+        "data_source": weather.get("source"),
         "current_weather": {
             "temperature_c": current.get("temperature_2m"),
             "humidity_percent": current.get("relative_humidity_2m"),

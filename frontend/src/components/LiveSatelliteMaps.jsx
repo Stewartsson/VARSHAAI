@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
+import API_BASE_URL from '../api'
 import { MapContainer, TileLayer, Marker, Popup, Circle, LayersControl } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import L from 'leaflet'
@@ -238,57 +239,79 @@ function LiveSatelliteMaps() {
     }
   }, [currentUnix])
 
-  // Build tile layer URL for each of the 6 map types
+  // Build live NASA GIBS EOSDIS + RainViewer + OpenWeatherMap tile URLs for each spectral band
   const tileConfig = useMemo(() => {
     const ts = currentUnix
+    const owmPrecipProxy = `${API_BASE_URL}/api/tiles/openweather/precipitation_new/{z}/{x}/{y}.png`
     switch (activeLayerId) {
       case 'visible':
-        // High-res true-color satellite orthophoto with cloud reflection
+        // NASA GIBS Suomi-NPP VIIRS True Color Daylight Imagery (200 OK verified)
         return {
-          url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-          attribution: '&copy; Esri, Maxar, Earthstar Geographics',
+          url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/default/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg',
+          maxNativeZoom: 9,
+          attribution: '&copy; NASA EOSDIS GIBS (VIIRS Suomi-NPP) & RainViewer',
           overlayUrl: `https://tilecache.rainviewer.com/v2/satellite/${ts}/256/{z}/{x}/{y}/0/0_0.png`,
+          overlayMaxNativeZoom: 7,
+          secondaryOverlayUrl: null,
         }
       case 'infrared':
-        // Real-time Global Infrared Satellite Imagery
+        // NASA GIBS MODIS Terra Cloud-Top Temperature + RainViewer Global IR
         return {
           url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-          attribution: '&copy; RainViewer Global Satellite & OpenStreetMap',
-          overlayUrl: `https://tilecache.rainviewer.com/v2/satellite/${ts}/256/{z}/{x}/{y}/0/0_0.png`,
+          maxNativeZoom: 18,
+          attribution: '&copy; NASA GIBS (MODIS Cloud Top Temp) & RainViewer IR',
+          overlayUrl: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_Cloud_Top_Temp_Day/default/default/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png',
+          overlayMaxNativeZoom: 6,
+          secondaryOverlayUrl: `https://tilecache.rainviewer.com/v2/satellite/${ts}/256/{z}/{x}/{y}/0/0_0.png`,
         }
       case 'watervapor':
-        // Atmospheric Water Vapor Plume Layer
+        // NASA GIBS MODIS Terra Water Vapor 5km Atmospheric Moisture Plume
         return {
           url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-          attribution: '&copy; NASA GIBS AIRS Water Vapor & OpenStreetMap',
-          overlayUrl: `https://tilecache.rainviewer.com/v2/satellite/${ts}/256/{z}/{x}/{y}/0/1_0.png`,
+          maxNativeZoom: 18,
+          attribution: '&copy; NASA GIBS (MODIS Water Vapor 5km) & OpenStreetMap',
+          overlayUrl: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_Water_Vapor_5km_Day/default/default/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png',
+          overlayMaxNativeZoom: 6,
+          secondaryOverlayUrl: null,
         }
       case 'wind':
-        // Real-time Doppler Weather Radar Reflectivity + Streamline Base
+        // Live RainViewer Doppler Radar + OpenWeatherMap Precipitation Proxy + NASA GPM IMERG
         return {
           url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-          attribution: '&copy; IMD Doppler Weather Radar Network & RainViewer',
+          maxNativeZoom: 18,
+          attribution: '&copy; RainViewer Radar + OpenWeatherMap + NASA GPM IMERG',
           overlayUrl: `https://tilecache.rainviewer.com/v2/radar/${ts}/256/{z}/{x}/{y}/2/1_1.png`,
+          overlayMaxNativeZoom: 7,
+          secondaryOverlayUrl: owmPrecipProxy,
         }
       case 'ocean':
-        // Sea Surface Temperature & Marine Basemap
+        // NASA GIBS GHRSST L4 MUR 1km Sea Surface Temperature over World Ocean Base
         return {
           url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}',
-          attribution: '&copy; Esri, GEBCO, NOAA, National Geographic',
-          overlayUrl: `https://tilecache.rainviewer.com/v2/satellite/${ts}/256/{z}/{x}/{y}/0/0_0.png`,
+          maxNativeZoom: 13,
+          attribution: '&copy; NASA JPL GHRSST L4 MUR SST + Esri Ocean',
+          overlayUrl: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GHRSST_L4_MUR_Sea_Surface_Temperature/default/default/GoogleMapsCompatible_Level7/{z}/{y}/{x}.png',
+          overlayMaxNativeZoom: 7,
+          secondaryOverlayUrl: null,
         }
       case 'aerosol':
-        // Black Marble Nighttime City Lights & Fire
+        // NASA GIBS VIIRS Black Marble Nighttime Lights + MODIS Terra Aerosol Optical Depth
         return {
-          url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-          attribution: '&copy; NASA Black Marble VIIRS DNB & OpenStreetMap',
-          overlayUrl: null,
+          url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
+          maxNativeZoom: 8,
+          attribution: '&copy; NASA GIBS (VIIRS Black Marble & MODIS Aerosol)',
+          overlayUrl: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_Aerosol/default/default/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png',
+          overlayMaxNativeZoom: 6,
+          secondaryOverlayUrl: null,
         }
       default:
         return {
           url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+          maxNativeZoom: 18,
           attribution: '&copy; OpenStreetMap',
           overlayUrl: null,
+          overlayMaxNativeZoom: 18,
+          secondaryOverlayUrl: null,
         }
     }
   }, [activeLayerId, currentUnix])
@@ -442,7 +465,10 @@ function LiveSatelliteMaps() {
           >
             {/* BASE MAP LAYER */}
             <TileLayer
+              key={`base-${activeLayerId}-${baseMapStyle}`}
               attribution={tileConfig.attribution}
+              maxNativeZoom={baseMapStyle === 'ortho' && activeLayerId !== 'ocean' ? 18 : tileConfig.maxNativeZoom}
+              maxZoom={18}
               url={
                 baseMapStyle === 'ortho' && activeLayerId !== 'ocean'
                   ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
@@ -450,13 +476,27 @@ function LiveSatelliteMaps() {
               }
             />
 
-            {/* LIVE SATELLITE / RADAR RASTER OVERLAY */}
+            {/* PRIMARY LIVE SATELLITE / RADAR RASTER OVERLAY (NASA GIBS / RAINVIEWER) */}
             {tileConfig.overlayUrl && (
               <TileLayer
                 key={`${activeLayerId}-${currentUnix}`}
                 url={tileConfig.overlayUrl}
+                maxNativeZoom={tileConfig.overlayMaxNativeZoom || 9}
+                maxZoom={18}
                 opacity={opacity / 100}
                 zIndex={500}
+              />
+            )}
+
+            {/* SECONDARY FUSION OVERLAY (OPENWEATHERMAP PROXY / RAINVIEWER IR) */}
+            {tileConfig.secondaryOverlayUrl && (
+              <TileLayer
+                key={`sec-${activeLayerId}-${currentUnix}`}
+                url={tileConfig.secondaryOverlayUrl}
+                maxNativeZoom={7}
+                maxZoom={18}
+                opacity={Math.min(1, (opacity / 100) * 0.85)}
+                zIndex={520}
               />
             )}
 

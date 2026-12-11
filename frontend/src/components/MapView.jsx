@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import API_BASE_URL from '../api'
 import {
   MapContainer,
   TileLayer,
@@ -8,7 +9,7 @@ import {
   Polygon,
   ZoomControl,
 } from 'react-leaflet'
-import { Radio, Layers, Satellite, Zap } from 'lucide-react'
+import { Radio, Layers, Satellite, Zap, CloudRain } from 'lucide-react'
 
 import 'leaflet/dist/leaflet.css'
 import '../styles/MapView.css'
@@ -20,8 +21,23 @@ function MapView({ mode = 'live', rainfall = 0.0 }) {
    */
   const center = [13.0827, 80.2707]
   const isSimulation = mode === 'simulation' || rainfall > 25.0
-  const [activeLayer, setActiveLayer] = useState('radar') // 'radar' | 'satellite' | 'cyber'
+  const [activeLayer, setActiveLayer] = useState('radar') // 'radar' | 'precip' | 'satellite' | 'cyber'
   const [sweepActive, setSweepActive] = useState(true)
+  const [rainViewerTs, setRainViewerTs] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch('https://api.rainviewer.com/public/weather-maps.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.radar?.past?.length) {
+          const latest = d.radar.past[d.radar.past.length - 1]
+          setRainViewerTs(latest?.time || null)
+        }
+      })
+      .catch(() => null)
+    return () => { cancelled = true }
+  }, [])
 
   const riskZones = isSimulation
     ? [
@@ -128,16 +144,22 @@ function MapView({ mode = 'live', rainfall = 0.0 }) {
     [13.0600, 80.2500],
   ]
 
-  // Safe tile URLs with NO API KEY requirements
+  // Safe basemap + live OpenWeatherMap / NASA GIBS / RainViewer radar overlay configs
   const tileConfig = {
     radar: {
       url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
       attribution: '&copy; OpenStreetMap contributors | VARSHAAI Doppler Radar',
       tileClass: 'cosmic-radar-tiles',
     },
+    precip: {
+      url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      attribution: '&copy; RainViewer Radar + OpenWeatherMap + NASA GPM IMERG',
+      tileClass: 'cyber-dark-tiles',
+    },
     satellite: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      attribution: 'Esri, Maxar, Earthstar Geographics | High-Res Satellite',
+      url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_SNPP_CorrectedReflectance_TrueColor/default/default/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg',
+      maxNativeZoom: 9,
+      attribution: '&copy; NASA EOSDIS GIBS (VIIRS Suomi-NPP) High-Res Satellite',
       tileClass: 'satellite-tiles',
     },
     cyber: {
@@ -170,11 +192,19 @@ function MapView({ mode = 'live', rainfall = 0.0 }) {
           </button>
           <button
             type="button"
+            className={`map-layer-pill ${activeLayer === 'precip' ? 'active' : ''}`}
+            onClick={() => setActiveLayer('precip')}
+          >
+            <CloudRain size={12} />
+            <span>Live Precip</span>
+          </button>
+          <button
+            type="button"
             className={`map-layer-pill ${activeLayer === 'satellite' ? 'active' : ''}`}
             onClick={() => setActiveLayer('satellite')}
           >
             <Satellite size={12} />
-            <span>Satellite</span>
+            <span>NASA Satellite</span>
           </button>
           <button
             type="button"
@@ -209,8 +239,42 @@ function MapView({ mode = 'live', rainfall = 0.0 }) {
         <TileLayer
           key={activeLayer}
           attribution={currentTile.attribution}
+          maxNativeZoom={currentTile.maxNativeZoom || 18}
+          maxZoom={18}
           url={currentTile.url}
         />
+
+        {/* Live OpenWeatherMap + RainViewer + NASA IMERG Precipitation Overlays */}
+        {(activeLayer === 'precip' || activeLayer === 'radar') && (
+          <>
+            <TileLayer
+              key={`owm-precip-${activeLayer}`}
+              url={`${API_BASE_URL}/api/tiles/openweather/precipitation_new/{z}/{x}/{y}.png`}
+              opacity={activeLayer === 'precip' ? 0.85 : 0.65}
+              zIndex={450}
+            />
+            {rainViewerTs && (
+              <TileLayer
+                key={`rv-radar-${rainViewerTs}-${activeLayer}`}
+                url={`https://tilecache.rainviewer.com/v2/radar/${rainViewerTs}/256/{z}/{x}/{y}/2/1_1.png`}
+                maxNativeZoom={7}
+                maxZoom={18}
+                opacity={activeLayer === 'precip' ? 0.78 : 0.45}
+                zIndex={460}
+              />
+            )}
+          </>
+        )}
+        {activeLayer === 'precip' && (
+          <TileLayer
+            key="gibs-imerg"
+            url="https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/IMERG_Precipitation_Rate/default/default/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png"
+            maxNativeZoom={6}
+            maxZoom={18}
+            opacity={0.55}
+            zIndex={440}
+          />
+        )}
 
         {/* Doppler Radar Range Rings centered on Chennai */}
         <Circle

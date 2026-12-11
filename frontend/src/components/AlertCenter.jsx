@@ -307,6 +307,8 @@ function AlertCenter() {
 
   // TACTILE CITIZEN DISPATCH & TABLE-JUDGING STATES
   const [dispatchCity, setDispatchCity] = useState('chennai')
+  const [metroLivePrecip, setMetroLivePrecip] = useState({})
+  const [integrations, setIntegrations] = useState(null)
   const [judgePhone, setJudgePhone] = useState('')
   const [dispatchChannel, setDispatchChannel] = useState('whatsapp') // 'whatsapp' or 'sms'
   const [qrOption, setQrOption] = useState('whatsapp') // 'whatsapp' or 'mobile_web'
@@ -314,6 +316,39 @@ function AlertCenter() {
   const [dispatchReceipt, setDispatchReceipt] = useState(null)
   const [linkCopied, setLinkCopied] = useState(false)
   const [alertTextCopied, setAlertTextCopied] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    async function syncAllMetrosAndIntegrations() {
+      const metroEntries = Object.entries(DISPATCH_METROS)
+      const [intRes, ...metroResults] = await Promise.all([
+        apiFetch('/api/integrations/status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        ...metroEntries.map(async ([k, m]) => {
+          try {
+            const res = await fetch(
+              `https://api.open-meteo.com/v1/forecast?latitude=${m.lat}&longitude=${m.lon}&current=precipitation,rain,showers&forecast_days=1&timezone=Asia%2FKolkata`
+            )
+            if (!res.ok) return [k, null]
+            const d = await res.json()
+            const cur = d.current || {}
+            const rainVal = Number(Math.max(Number(cur.precipitation || 0), Number(cur.rain || 0) + Number(cur.showers || 0)).toFixed(1))
+            return [k, rainVal]
+          } catch {
+            return [k, null]
+          }
+        }),
+      ])
+      if (cancelled) return
+      if (intRes?.flags) setIntegrations(intRes.flags)
+      const precipMap = {}
+      metroResults.forEach(([k, v]) => {
+        if (v !== null) precipMap[k] = v
+      })
+      setMetroLivePrecip(precipMap)
+    }
+    syncAllMetrosAndIntegrations()
+    return () => { cancelled = true }
+  }, [])
 
   // VERNACULAR VOICE & IVR STATES
   const [activeVoiceLang, setActiveVoiceLang] = useState('ta')
@@ -566,6 +601,7 @@ function AlertCenter() {
     setDispatching(true)
     const targetPhone = judgePhone.trim() || '+91-JUDGE-HANDSET'
     const digitsOnly = judgePhone.replace(/[^0-9]/g, '')
+    let deliveredViaBackendSms = false
 
     try {
       const response = await apiFetch('/api/alert/dispatch', {
@@ -583,19 +619,19 @@ function AlertCenter() {
       if (response.ok) {
         const data = await response.json()
         setDispatchReceipt(data)
+        deliveredViaBackendSms = data?.delivery_status === 'DELIVERED_VIA_FAST2SMS_LIVE'
       } else {
         throw new Error('Fallback to client dispatch receipt')
       }
     } catch {
-      // Robust client fallback receipt during offline/restarting
       setDispatchReceipt({
         status: 'SUCCESS',
         dispatch_id: `VARSHA-DISPATCH-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
         target_handset: targetPhone,
         channel: dispatchChannel.toUpperCase(),
-        telecom_carrier: 'NDMA Cell-Broadcast (CB-4370) & Telecom SMS Gateway',
+        telecom_carrier: 'Native Handset SMS / WhatsApp Handshake',
         latency_ms: 118,
-        delivery_status: 'DELIVERED_TO_HANDSET',
+        delivery_status: 'READY_FOR_HANDSET_DISPATCH',
         timestamp: new Date().toISOString(),
         formatted_message: activeAlertText,
       })
@@ -608,15 +644,12 @@ function AlertCenter() {
           `https://api.whatsapp.com/send?text=${encodeURIComponent(activeAlertText)}${phoneParam}`,
           '_blank'
         )
-      } else if (dispatchChannel === 'sms') {
-        // Native cellular SMS protocol: launches default Messages app on mobile or desktop
-        // Format: sms:+919876543210?&body=... (works on iOS, Android, macOS, Windows)
+      } else if (dispatchChannel === 'sms' && !deliveredViaBackendSms) {
         const recipient = digitsOnly ? (digitsOnly.startsWith('91') ? `+${digitsOnly}` : `+91${digitsOnly}`) : ''
         const smsUrl = recipient
           ? `sms:${recipient}?&body=${encodeURIComponent(activeAlertText)}`
           : `sms:?&body=${encodeURIComponent(activeAlertText)}`
 
-        // Open in new window or redirect to SMS scheme
         const win = window.open(smsUrl, '_blank')
         if (!win) {
           window.location.href = smsUrl
@@ -774,6 +807,8 @@ function AlertCenter() {
           {Object.keys(DISPATCH_METROS).map((key) => {
             const m = DISPATCH_METROS[key]
             const isSelected = dispatchCity === key
+            const liveVal = metroLivePrecip[key] ?? (key === dispatchCity ? livePrecipitation : 0.0)
+            const hasRain = Number(liveVal) >= 2.5
             return (
               <button
                 key={key}
@@ -781,10 +816,10 @@ function AlertCenter() {
                 className={`metro-header-pill ${isSelected ? 'active' : ''}`}
                 onClick={() => handleCityChange(key)}
               >
-                <span className={`status-indicator ${key === 'chennai' ? 'rain-pulse' : 'nominal-pulse'}`} />
+                <span className={`status-indicator ${hasRain ? 'rain-pulse' : 'nominal-pulse'}`} />
                 <span className="pill-city-name">{m.name}</span>
                 <span className="pill-weather-badge">
-                  {key === 'chennai' ? 'Rain (3.4 mm)' : '0.0 mm'}
+                  {hasRain ? `Rain (${Number(liveVal).toFixed(1)} mm)` : `${Number(liveVal).toFixed(1)} mm`}
                 </span>
               </button>
             )
@@ -1283,8 +1318,32 @@ function AlertCenter() {
                     </div>
                     <div>
                       <span>DELIVERY STATUS:</span>
-                      <strong className="text-emerald">DELIVERED TO TARGET HANDSET</strong>
+                      <strong className="text-emerald">{dispatchReceipt.delivery_status || 'READY_FOR_HANDSET_DISPATCH'}</strong>
                     </div>
+                    {dispatchReceipt.telecom_carrier && (
+                      <div>
+                        <span>GATEWAY PROVIDER:</span>
+                        <strong>{dispatchReceipt.telecom_carrier}</strong>
+                      </div>
+                    )}
+                    {dispatchReceipt.provider_note && (
+                      <div>
+                        <span>PROVIDER LOG:</span>
+                        <strong>{dispatchReceipt.provider_note}</strong>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* LIVE CLOUD INTEGRATIONS RUNTIME BAR */}
+              {integrations && (
+                <div className="dispatch-evac-preview" style={{ marginTop: '8px', borderColor: 'rgba(139, 92, 246, 0.35)' }}>
+                  <div className="preview-row">
+                    <Radio size={14} className="text-cyan" />
+                    <span>
+                      <strong>Cloud Adapters:</strong> Open-Meteo (LIVE) • NASA GIBS (LIVE) • OpenWeatherMap ({integrations.openweather_configured ? 'API KEY ACTIVE' : 'ENV KEY READY'}) • Fast2SMS ({integrations.fast2sms_configured ? 'API KEY ACTIVE' : 'NATIVE URI FALLBACK'})
+                    </span>
                   </div>
                 </div>
               )}
