@@ -232,13 +232,15 @@ function getFormattedAlertText(cityKey, mode, level, depthM = 0, rainMm = 0) {
         ? 'LEVEL 1: ROUTINE DISASTER MONITORING (NORMAL)'
         : `LEVEL 3: ${level} FLOOD WARNING`
 
+  const depthNum = Number(depthM || 0)
+  const rainNum = Number(rainMm || 0)
   const depthStr = isSimulation
     ? '0.85m Severe Inundation'
-    : depthM > 0.01
-      ? `${depthM.toFixed(2)}m Street Ponding`
+    : depthNum > 0.01
+      ? `${depthNum.toFixed(2)}m Street Ponding`
       : '0.00m (Dry / Minimal)'
 
-  const rainStr = isSimulation ? '180.0 mm/hr (Cloudburst)' : `${rainMm.toFixed(1)} mm/hr`
+  const rainStr = isSimulation ? '180.0 mm/hr (Cloudburst)' : `${rainNum.toFixed(1)} mm/hr`
 
   return `🚨 [VARSHAAI EMERGENCY FLOOD ADVISORY] 🚨
 Target Metro: ${metro.name} (${metro.hotspot})
@@ -444,14 +446,14 @@ function AlertCenter() {
           confidence: liveRainMm > 0 ? 0.95 : 0.98,
         },
         current_weather: {
-          temperature_c: Number((curDirect?.temperature_2m ?? curDirect?.temperature_c ?? 26.0).toFixed(1)),
-          humidity_percent: Math.round(curDirect?.relative_humidity_2m ?? curDirect?.humidity_percent ?? 70),
+          temperature_c: Number(Number(curDirect?.temperature_2m ?? curDirect?.temperature_c ?? 26.0).toFixed(1)),
+          humidity_percent: Math.round(Number(curDirect?.relative_humidity_2m ?? curDirect?.humidity_percent ?? 70)),
           precipitation_mm: isSimulation ? 180.0 : Number(liveRainMm.toFixed(1)),
           rain_mm: directR,
           showers_mm: directS,
           weather_code: curDirect?.weather_code ?? 0,
-          wind_speed_kmh: Number((curDirect?.wind_speed_10m ?? curDirect?.wind_speed_kmh ?? 8.0).toFixed(1)),
-          pressure_hpa: Number((curDirect?.surface_pressure ?? curDirect?.pressure_hpa ?? 1013.0).toFixed(1)),
+          wind_speed_kmh: Number(Number(curDirect?.wind_speed_10m ?? curDirect?.wind_speed_kmh ?? 8.0).toFixed(1)),
+          pressure_hpa: Number(Number(curDirect?.surface_pressure ?? curDirect?.pressure_hpa ?? 1013.0).toFixed(1)),
         },
         cap_payload: {
           headline: isSimulation
@@ -519,6 +521,8 @@ function AlertCenter() {
   }, [])
 
   const currentMetro = DISPATCH_METROS[dispatchCity] || DISPATCH_METROS.chennai
+  const currentWeather = riskData?.current_weather
+  const livePrecipitation = Number(currentWeather?.precipitation_mm ?? 0)
   const risk = riskData?.risk || {}
   const inundation = riskData?.inundation || {}
   const cap = riskData?.cap_payload || {}
@@ -576,8 +580,8 @@ function AlertCenter() {
 
   // TACTILE ALERT LOGIC FOR TABLE JUDGING
   const activeAlertText = useMemo(() => {
-    return getFormattedAlertText(dispatchCity, mode, level)
-  }, [dispatchCity, mode, level])
+    return getFormattedAlertText(dispatchCity, mode, level, maxDepth, livePrecipitation)
+  }, [dispatchCity, mode, level, maxDepth, livePrecipitation])
 
   const whatsappDispatchUrl = useMemo(() => {
     return `https://api.whatsapp.com/send?text=${encodeURIComponent(activeAlertText)}`
@@ -747,8 +751,6 @@ function AlertCenter() {
     return () => clearInterval(timer)
   }, [ivrCallOpen, ivrCallState])
 
-  const currentWeather = riskData?.current_weather
-
   return (
     <div className="alert-center-page">
       {/* PAGE HEADER */}
@@ -807,8 +809,8 @@ function AlertCenter() {
           {Object.keys(DISPATCH_METROS).map((key) => {
             const m = DISPATCH_METROS[key]
             const isSelected = dispatchCity === key
-            const liveVal = metroLivePrecip[key] ?? (key === dispatchCity ? livePrecipitation : 0.0)
-            const hasRain = Number(liveVal) >= 2.5
+            const liveVal = Number(metroLivePrecip[key] ?? (key === dispatchCity ? livePrecipitation : 0.0)) || 0
+            const hasRain = liveVal >= 2.5
             return (
               <button
                 key={key}

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { Component, useState, useEffect } from 'react'
 
 import {
   LayoutDashboard,
@@ -29,6 +29,68 @@ import UrbanSimulation from './components/UrbanSimulation'
 import CrowdsourceTriage from './components/CrowdsourceTriage'
 import LiveSatelliteMaps from './components/LiveSatelliteMaps'
 
+
+class PageErrorBoundary extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { hasError: false, errorMessage: '' }
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      errorMessage: error?.message || 'Unexpected rendering error in module.',
+    }
+  }
+
+  componentDidCatch(error) {
+    console.error('VARSHAAI page error boundary caught:', error)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            margin: '32px auto',
+            maxWidth: '640px',
+            padding: '24px',
+            borderRadius: '14px',
+            background: 'rgba(15, 23, 42, 0.9)',
+            border: '1px solid rgba(244, 63, 94, 0.45)',
+            color: '#e2e8f0',
+          }}
+        >
+          <h2 style={{ margin: '0 0 8px', fontSize: '18px', color: '#fda4af' }}>
+            Module Recovery Mode
+          </h2>
+          <p style={{ margin: '0 0 16px', fontSize: '14px', color: '#cbd5e1' }}>
+            {this.state.errorMessage}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ hasError: false, errorMessage: '' })
+              this.props.onReturnHome?.()
+            }}
+            style={{
+              padding: '9px 16px',
+              borderRadius: '8px',
+              border: 'none',
+              background: '#06b6d4',
+              color: '#082f49',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Return to Command Center
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 function getInitialPage() {
   if (typeof window !== 'undefined') {
@@ -269,6 +331,7 @@ function App() {
             =================================================== */}
 
         <main className="main-content">
+          <PageErrorBoundary key={activePage} onReturnHome={() => navigateToPage('command')}>
 
 
           {/* =================================================
@@ -431,7 +494,7 @@ function App() {
             />
           )}
 
-
+          </PageErrorBoundary>
         </main>
 
       </div>
