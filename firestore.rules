@@ -1,0 +1,326 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // This security rules file assumes the following data structures for
+    // the VARSHAAI urban flood disaster platform (append-only telemetry,
+    // alert dispatch, CV triage, and hydrological simulation logs):
+    //
+    // Collection: city_telemetry_snapshots
+    // Document ID: auto-generated (addDoc)
+    // Queried with: orderBy('created_at', 'desc'), limit(8)
+    // Fields:
+    //   - uid: string (required, 1-128 chars, == request.auth.uid, immutable) - Anonymous Auth session UID
+    //   - city_id: string (required, 1-64 chars) - Normalized city slug (e.g., 'chennai')
+    //   - city_name: string (required, 1-100 chars) - Display city name
+    //   - precipitation_mm: number (required, >= 0 && <= 2000) - Precipitation amount/rate in mm
+    //   - temperature_c: number (required, >= -50 && <= 70) - Ambient temperature in Celsius
+    //   - humidity_percent: number (required, >= 0 && <= 100) - Relative humidity percentage
+    //   - wind_speed_kmh: number (required, >= 0 && <= 500) - Wind speed in km/h
+    //   - pressure_hpa: number (required, >= 800 && <= 1150) - Surface atmospheric pressure in hPa
+    //   - alert_level: string (required, in ['GREEN', 'YELLOW', 'ORANGE', 'RED']) - Flood risk severity level
+    //   - data_source: string (required, 1-160 chars) - Meteorological feed source label
+    //   - mode: string (required, in ['live', 'simulation']) - Platform operating mode
+    //   - created_at: timestamp (required, == request.time, immutable) - Server creation timestamp
+    //
+    // Collection: cap_alert_dispatches
+    // Document ID: auto-generated (addDoc)
+    // Queried with: orderBy('created_at', 'desc'), limit(8)
+    // Fields:
+    //   - uid: string (required, 1-128 chars, == request.auth.uid, immutable) - Anonymous Auth session UID
+    //   - dispatch_id: string (required, 1-64 chars) - Unique alert/CAP dispatch identifier
+    //   - city_id: string (required, 1-64 chars) - Normalized city slug
+    //   - city_name: string (required, 1-100 chars) - Display city name
+    //   - alert_level: string (required, in ['GREEN', 'YELLOW', 'ORANGE', 'RED']) - Alert severity level
+    //   - channel: string (required, in ['WHATSAPP', 'SMS', 'CAP_XML']) - Emergency dispatch channel
+    //   - mode: string (required, in ['live', 'simulation']) - Platform operating mode
+    //   - delivery_status: string (required, 1-64 chars) - Dispatch status indicator
+    //   - phone_masked: string (required, 1-32 chars, max 6 digits total) - Masked handset label (no raw PII phone)
+    //   - shelter_name: string (required, 1-120 chars) - Designated relief shelter name
+    //   - created_at: timestamp (required, == request.time, immutable) - Server creation timestamp
+    //
+    // Collection: crowdsourced_reports
+    // Document ID: auto-generated (addDoc)
+    // Queried with: orderBy('created_at', 'desc'), limit(8)
+    // Fields:
+    //   - uid: string (required, 1-128 chars, == request.auth.uid, immutable) - Anonymous Auth session UID
+    //   - report_id: string (required, 1-64 chars) - Triage report identifier
+    //   - location_name: string (required, 1-120 chars) - Urban basin / location label
+    //   - lat: number (required, >= -90 && <= 90) - WGS84 latitude
+    //   - lon: number (required, >= -180 && <= 180) - WGS84 longitude
+    //   - cv_estimated_depth_m: number (required, >= 0 && <= 20) - Computer vision estimated depth (m)
+    //   - water_pixel_ratio: number (required, >= 0 && <= 1) - Water surface pixel ratio
+    //   - radar_rainfall_mm: number (required, >= 0 && <= 2000) - Cross-checked radar rainfall (mm/hr)
+    //   - verification_status: string (required, in ['VERIFIED', 'FLAGGED_SPOOF', 'SAFE_CLEAR']) - Triage status
+    //   - confidence_score: number (required, >= 0 && <= 100) - AI confidence percentage
+    //   - recommended_action: string (required, 0-320 chars) - Emergency advisory (empty string allowed)
+    //   - created_at: timestamp (required, == request.time, immutable) - Server creation timestamp
+    //
+    // Collection: drainage_simulations
+    // Document ID: auto-generated (addDoc)
+    // Queried with: orderBy('created_at', 'desc'), limit(8)
+    // Fields:
+    //   - uid: string (required, 1-128 chars, == request.auth.uid, immutable) - Anonymous Auth session UID
+    //   - city: string (required, 1-64 chars) - Target city display name
+    //   - scenario_type: string (required, in ['safe_routing', 'drainage_stress']) - Simulation scenario category
+    //   - rainfall_mm_hr: number (required, >= 0 && <= 2000) - Simulated rainfall intensity (mm/hr)
+    //   - drain_clogging_percent: number (required, >= 0 && <= 100) - Storm drain blockage percentage
+    //   - tide_surge_m: number (required, >= 0 && <= 20) - Coastal tidal surge height (m)
+    //   - soil_amc: string (required, in ['AMC-I', 'AMC-II', 'AMC-III']) - Antecedent moisture condition
+    //   - street_ponding_depth_m: number (required, >= 0 && <= 50) - Computed street ponding depth (m)
+    //   - risk_level: string (required, in ['GREEN', 'YELLOW', 'ORANGE', 'RED']) - Resulting flood severity level
+    //   - created_at: timestamp (required, == request.time, immutable) - Server creation timestamp
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the client is authenticated (includes Firebase Anonymous Auth)
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource by userId
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if user is owner based on existing document's uid field
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    // Verify uid matches authenticated caller on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate string type and bounded length
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate numeric type (int or float) and inclusive bounds (also blocks NaN/Infinity)
+    function isNumberInRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    // Validate immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate standard VARSHAAI flood alert/risk level enum
+    function isValidAlertLevel(level) {
+      return level is string && level in ['GREEN', 'YELLOW', 'ORANGE', 'RED'];
+    }
+
+    // Validate operating mode enum
+    function isValidMode(mode) {
+      return mode is string && mode in ['live', 'simulation'];
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidTelemetrySnapshot(data) {
+      let allowedFields = [
+        'uid',
+        'city_id',
+        'city_name',
+        'precipitation_mm',
+        'temperature_c',
+        'humidity_percent',
+        'wind_speed_kmh',
+        'pressure_hpa',
+        'alert_level',
+        'data_source',
+        'mode',
+        'created_at'
+      ];
+      return hasRequiredFields(allowedFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             validStringLength('uid', 1, 128) &&
+             uidUnchanged() &&
+             validStringLength('city_id', 1, 64) &&
+             validStringLength('city_name', 1, 100) &&
+             isNumberInRange(data.precipitation_mm, 0, 2000) &&
+             isNumberInRange(data.temperature_c, -50, 70) &&
+             isNumberInRange(data.humidity_percent, 0, 100) &&
+             isNumberInRange(data.wind_speed_kmh, 0, 500) &&
+             isNumberInRange(data.pressure_hpa, 800, 1150) &&
+             isValidAlertLevel(data.alert_level) &&
+             validStringLength('data_source', 1, 160) &&
+             isValidMode(data.mode) &&
+             data.created_at is timestamp &&
+             data.created_at == request.time;
+    }
+
+    function isValidAlertDispatch(data) {
+      let allowedFields = [
+        'uid',
+        'dispatch_id',
+        'city_id',
+        'city_name',
+        'alert_level',
+        'channel',
+        'mode',
+        'delivery_status',
+        'phone_masked',
+        'shelter_name',
+        'created_at'
+      ];
+      return hasRequiredFields(allowedFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             validStringLength('uid', 1, 128) &&
+             uidUnchanged() &&
+             validStringLength('dispatch_id', 1, 64) &&
+             validStringLength('city_id', 1, 64) &&
+             validStringLength('city_name', 1, 100) &&
+             isValidAlertLevel(data.alert_level) &&
+             data.channel is string &&
+             data.channel in ['WHATSAPP', 'SMS', 'CAP_XML'] &&
+             isValidMode(data.mode) &&
+             validStringLength('delivery_status', 1, 64) &&
+             validStringLength('phone_masked', 1, 32) &&
+             // Reject raw/unmasked phone numbers containing 7 or more digits
+             !data.phone_masked.matches('^([^0-9]*[0-9]){7,}.*$') &&
+             validStringLength('shelter_name', 1, 120) &&
+             data.created_at is timestamp &&
+             data.created_at == request.time;
+    }
+
+    function isValidCrowdsourceReport(data) {
+      let allowedFields = [
+        'uid',
+        'report_id',
+        'location_name',
+        'lat',
+        'lon',
+        'cv_estimated_depth_m',
+        'water_pixel_ratio',
+        'radar_rainfall_mm',
+        'verification_status',
+        'confidence_score',
+        'recommended_action',
+        'created_at'
+      ];
+      return hasRequiredFields(allowedFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             validStringLength('uid', 1, 128) &&
+             uidUnchanged() &&
+             validStringLength('report_id', 1, 64) &&
+             validStringLength('location_name', 1, 120) &&
+             isNumberInRange(data.lat, -90, 90) &&
+             isNumberInRange(data.lon, -180, 180) &&
+             isNumberInRange(data.cv_estimated_depth_m, 0, 20) &&
+             isNumberInRange(data.water_pixel_ratio, 0, 1) &&
+             isNumberInRange(data.radar_rainfall_mm, 0, 2000) &&
+             data.verification_status is string &&
+             data.verification_status in ['VERIFIED', 'FLAGGED_SPOOF', 'SAFE_CLEAR'] &&
+             isNumberInRange(data.confidence_score, 0, 100) &&
+             validStringLength('recommended_action', 0, 320) &&
+             data.created_at is timestamp &&
+             data.created_at == request.time;
+    }
+
+    function isValidDrainageSimulation(data) {
+      let allowedFields = [
+        'uid',
+        'city',
+        'scenario_type',
+        'rainfall_mm_hr',
+        'drain_clogging_percent',
+        'tide_surge_m',
+        'soil_amc',
+        'street_ponding_depth_m',
+        'risk_level',
+        'created_at'
+      ];
+      return hasRequiredFields(allowedFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             validStringLength('uid', 1, 128) &&
+             uidUnchanged() &&
+             validStringLength('city', 1, 64) &&
+             data.scenario_type is string &&
+             data.scenario_type in ['safe_routing', 'drainage_stress'] &&
+             isNumberInRange(data.rainfall_mm_hr, 0, 2000) &&
+             isNumberInRange(data.drain_clogging_percent, 0, 100) &&
+             isNumberInRange(data.tide_surge_m, 0, 20) &&
+             data.soil_amc is string &&
+             data.soil_amc in ['AMC-I', 'AMC-II', 'AMC-III'] &&
+             isNumberInRange(data.street_ponding_depth_m, 0, 50) &&
+             isValidAlertLevel(data.risk_level) &&
+             data.created_at is timestamp &&
+             data.created_at == request.time;
+    }
+
+    // ===============================================================
+    // Collection Rules (Append-Only Audit & Telemetry Vault)
+    // ===============================================================
+
+    match /city_telemetry_snapshots/{snapshotId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidTelemetrySnapshot(request.resource.data);
+      // Immutable telemetry log: disallow client updates and deletes
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /cap_alert_dispatches/{dispatchId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidAlertDispatch(request.resource.data);
+      // Immutable alert dispatch audit log: disallow client updates and deletes
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /crowdsourced_reports/{reportId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidCrowdsourceReport(request.resource.data);
+      // Immutable CV triage record: disallow client updates and deletes
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /drainage_simulations/{simId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isValidDrainageSimulation(request.resource.data);
+      // Immutable simulation archive: disallow client updates and deletes
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Default-deny fallback for all undefined collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

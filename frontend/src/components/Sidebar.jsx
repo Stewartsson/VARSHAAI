@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import {
   ChevronRight,
   Database,
@@ -5,6 +6,7 @@ import {
   Activity,
   Server,
 } from 'lucide-react'
+import { getFirebaseStatus, onFirebaseStatusChange } from '../firebase'
 
 import '../styles/Sidebar.css'
 
@@ -13,6 +15,12 @@ function Sidebar({
   activePage,
   setActivePage,
 }) {
+  const [fbStatus, setFbStatus] = useState(getFirebaseStatus)
+
+  useEffect(() => {
+    return onFirebaseStatusChange((next) => setFbStatus(next))
+  }, [])
+
   return (
     <aside className="sidebar">
 
@@ -161,6 +169,16 @@ function Sidebar({
             <div className="connection-online">
               <span></span>
               Ready
+            </div>
+          </div>
+
+
+          <div className="connection-row">
+            <span>Cloud Firestore</span>
+
+            <div className="connection-online">
+              <span></span>
+              {fbStatus.configured ? 'Live Sync' : 'Setup Keys'}
             </div>
           </div>
 

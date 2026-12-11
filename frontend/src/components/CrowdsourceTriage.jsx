@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { apiFetch } from '../api'
+import { saveCrowdsourceReport } from '../firebase'
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import L from 'leaflet'
@@ -225,6 +226,25 @@ function CrowdsourceTriage() {
             : 'SAFE_CLEAR'
 
         const status = apiRes?.verification_status || fallbackStatus
+        const recommendedText = apiRes?.recommended_action || (
+          status === 'FLAGGED_SPOOF'
+            ? `Rejected: Live radar confirms ${radarVal.toFixed(1)} mm/hr at coordinates vs ${(cv.estimatedDepthM).toFixed(2)}m CV claim.`
+            : `SCS-CN & CV Cross-Check Complete (${radarVal.toFixed(1)} mm/hr live radar).`
+        )
+        const confScore = apiRes?.confidence_score ?? 92
+        const fbSave = await saveCrowdsourceReport({
+          reportId: newId,
+          locationName: uploadZone.name,
+          lat: uploadZone.lat,
+          lon: uploadZone.lon,
+          cvEstimatedDepthM: cv.estimatedDepthM,
+          waterPixelRatio: cv.waterRatio,
+          radarRainfallMm: radarVal,
+          verificationStatus: status,
+          confidenceScore: confScore,
+          recommendedAction: recommendedText,
+        })
+
         const newIncident = {
           id: newId,
           title: `Live Upload: ${file.name}`,
@@ -240,12 +260,9 @@ function CrowdsourceTriage() {
           radarRainfallMm: radarVal,
           radarMatch: apiRes?.radar_match ?? (status !== 'FLAGGED_SPOOF'),
           verificationStatus: status,
-          confidenceScore: apiRes?.confidence_score ?? 92,
-          recommendedAction: apiRes?.recommended_action || (
-            status === 'FLAGGED_SPOOF'
-              ? `Rejected: Live radar confirms ${radarVal.toFixed(1)} mm/hr at coordinates vs ${(cv.estimatedDepthM).toFixed(2)}m CV claim.`
-              : `SCS-CN & CV Cross-Check Complete (${radarVal.toFixed(1)} mm/hr live radar).`
-          ),
+          confidenceScore: confScore,
+          recommendedAction: recommendedText,
+          cloudDocId: fbSave?.id || null,
         }
 
         setIncidents((prev) => [newIncident, ...prev])
@@ -530,6 +547,12 @@ function CrowdsourceTriage() {
                 {selectedIncident.verificationStatus} ({selectedIncident.confidenceScore}% AI Confidence)
               </strong>
             </div>
+            {selectedIncident.cloudDocId && (
+              <div className="meta-row">
+                <span>FIREBASE CLOUD DOC:</span>
+                <strong className="text-emerald">{selectedIncident.cloudDocId}</strong>
+              </div>
+            )}
           </div>
         </div>
       </div>

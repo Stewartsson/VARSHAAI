@@ -15,6 +15,7 @@ import {
   Clock3,
   Layers3,
 } from 'lucide-react'
+import FirebaseCloudPanel from './FirebaseCloudPanel'
 
 import '../styles/DataIntelligence.css'
 
@@ -540,6 +541,12 @@ function DataIntelligence({ onSourceSelect }) {
         </div>
 
       </section>
+
+      {/* ======================================================
+          FIREBASE CLOUD FIRESTORE PERSISTENCE VAULT
+          ====================================================== */}
+
+      <FirebaseCloudPanel />
 
       {/* ======================================================
           HARMONIZATION

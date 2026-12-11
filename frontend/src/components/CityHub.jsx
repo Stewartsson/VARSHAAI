@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { apiFetch } from '../api'
+import { saveTelemetrySnapshot } from '../firebase'
 import { MapContainer, TileLayer, Marker, Popup, Circle, Polygon } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import L from 'leaflet'
@@ -566,6 +567,21 @@ function CityHub() {
         })
       )
       setCities(liveUpdated)
+      liveUpdated.forEach((cityObj) => {
+        const w = cityObj.current_weather || {}
+        saveTelemetrySnapshot({
+          cityId: cityObj.id,
+          cityName: cityObj.name,
+          precipitationMm: w.precipitation_mm ?? 0,
+          temperatureC: w.temperature_c ?? 26,
+          humidityPercent: w.humidity_percent ?? 70,
+          windSpeedKmh: w.wind_speed_kmh ?? 8,
+          pressureHpa: w.surface_pressure_hpa ?? w.pressure_hpa ?? 1013,
+          alertLevel: cityObj.risk?.level || 'GREEN',
+          dataSource: 'Multi-City National Grid Sync',
+          mode: 'live',
+        })
+      })
     } catch (e) {
       setCities(baseList)
     } finally {

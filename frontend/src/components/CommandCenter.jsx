@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 
 import MapView from './MapView'
+import { saveTelemetrySnapshot } from '../firebase'
 
 import '../styles/CommandCenter.css'
 
@@ -67,6 +68,25 @@ function CommandCenter() {
 
       if (directWeather) {
         setLiveClientWeather(directWeather)
+        if (selectedMode === 'live') {
+          const cur = directWeather.current || {}
+          const rainVal = Number(
+            Math.max(Number(cur.precipitation || 0), Number(cur.rain || 0) + Number(cur.showers || 0)).toFixed(1)
+          )
+          const level = rainVal >= 35 ? 'RED' : rainVal >= 15 ? 'ORANGE' : rainVal >= 2.5 ? 'YELLOW' : 'GREEN'
+          saveTelemetrySnapshot({
+            cityId: 'chennai',
+            cityName: 'Chennai',
+            precipitationMm: rainVal,
+            temperatureC: cur.temperature_2m ?? 26,
+            humidityPercent: cur.relative_humidity_2m ?? 75,
+            windSpeedKmh: cur.wind_speed_10m ?? 7,
+            pressureHpa: cur.surface_pressure ?? 1013,
+            alertLevel: level,
+            dataSource: 'CommandCenter Live Fusion',
+            mode: 'live',
+          })
+        }
       }
 
       if (dashboardResponse && dashboardResponse.ok) {

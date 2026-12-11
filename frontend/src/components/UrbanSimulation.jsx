@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Circle } from 'react-leaflet'
+import { saveDrainageSimulation } from '../firebase'
 import 'leaflet/dist/leaflet.css'
 import L from 'leaflet'
 import {
@@ -127,6 +128,7 @@ function UrbanSimulation() {
   const [drainClogging, setDrainClogging] = useState(55) // % clogged
   const [tideLevel, setTideLevel] = useState(1.1) // meters surge
   const [soilSaturation, setSoilSaturation] = useState('AMC-II') // AMC-I, AMC-II, AMC-III
+  const [cloudSimMsg, setCloudSimMsg] = useState('')
 
   const scenario = ROUTE_SCENARIOS[selectedCity] || ROUTE_SCENARIOS.chennai
 
@@ -511,13 +513,32 @@ function UrbanSimulation() {
               {/* ACTION BUTTON */}
               <button
                 className="dispatch-route-btn"
-                onClick={() => {
-                  alert(`Dispatched safe evacuation route coordinates for ${scenario.city} to emergency response fleet!`)
+                onClick={async () => {
+                  const res = await saveDrainageSimulation({
+                    city: scenario.city,
+                    scenarioType: 'safe_routing',
+                    rainfallMmHr: rainRate,
+                    drainCloggingPercent: 0,
+                    tideSurgeM: 0,
+                    soilAmc: 'AMC-II',
+                    streetPondingDepthM: underpassWaterDepth,
+                    riskLevel: isDirectBlocked ? 'RED' : 'GREEN',
+                  })
+                  setCloudSimMsg(
+                    res?.ok
+                      ? `Safe corridor broadcast logged to Cloud Firestore (Doc: ${res.id})`
+                      : `Dispatched safe corridor coordinates for ${scenario.city} (${res?.error || 'connect Firebase in Data Intelligence to persist'}).`
+                  )
                 }}
               >
                 <Ambulance size={18} />
-                <span>Broadcast Safe Corridor to Emergency Ambulances</span>
+                <span>Broadcast Safe Corridor &amp; Save to Cloud</span>
               </button>
+              {cloudSimMsg && (
+                <div style={{ marginTop: '10px', fontSize: '12px', color: '#34d399', padding: '8px 12px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
+                  {cloudSimMsg}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -684,6 +705,36 @@ function UrbanSimulation() {
                     <strong className="text-red">{drainageResults.streetDepthM} m (Severe Inundation)</strong>
                   </div>
                 </div>
+              </div>
+              <div style={{ marginTop: '14px', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="dispatch-route-btn"
+                  style={{ width: 'auto', padding: '10px 18px' }}
+                  onClick={async () => {
+                    const res = await saveDrainageSimulation({
+                      city: scenario.city,
+                      scenarioType: 'drainage_stress',
+                      rainfallMmHr: stressRain,
+                      drainCloggingPercent: drainClogging,
+                      tideSurgeM: tideLevel,
+                      soilAmc: soilSaturation,
+                      streetPondingDepthM: drainageResults.streetDepthM,
+                      riskLevel: drainageResults.riskLevel,
+                    })
+                    setCloudSimMsg(
+                      res?.ok
+                        ? `Stress scenario archived in Cloud Firestore (Doc: ${res.id})`
+                        : `Local calculation complete (${res?.error || 'configure Firebase keys in Data Intelligence to save'}).`
+                    )
+                  }}
+                >
+                  <Sparkles size={16} />
+                  <span>Log Stress Result to Firebase Cloud</span>
+                </button>
+                {cloudSimMsg && (
+                  <span style={{ fontSize: '12.5px', color: '#34d399' }}>{cloudSimMsg}</span>
+                )}
               </div>
             </div>
           </div>

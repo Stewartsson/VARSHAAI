@@ -1,4 +1,5 @@
 import { apiFetch } from '../api'
+import { saveAlertDispatch, isFirebaseConfigured } from '../firebase'
 import { useEffect, useMemo, useState } from 'react'
 import {
   Siren,
@@ -562,7 +563,19 @@ function AlertCenter() {
   async function generateAlert() {
     setGenerating(true)
     setGenerated(false)
-    await new Promise((resolve) => setTimeout(resolve, 650))
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    const metro = DISPATCH_METROS[dispatchCity] || DISPATCH_METROS.chennai
+    await saveAlertDispatch({
+      dispatchId: `VARSHA-CAP-${dispatchCity.toUpperCase()}-${Date.now().toString(36).toUpperCase()}`,
+      cityId: dispatchCity,
+      cityName: metro.name,
+      alertLevel: mode === 'simulation' ? 'RED' : level,
+      channel: 'CAP_XML',
+      mode,
+      deliveryStatus: 'CAP_XML_GENERATED',
+      phoneMasked: 'NDMA-FEED',
+      shelterName: metro.shelter,
+    })
     setGenerated(true)
     setGenerating(false)
   }
@@ -607,6 +620,7 @@ function AlertCenter() {
     const digitsOnly = judgePhone.replace(/[^0-9]/g, '')
     let deliveredViaBackendSms = false
 
+    let receiptPayload = null
     try {
       const response = await apiFetch('/api/alert/dispatch', {
         method: 'POST',
@@ -622,13 +636,13 @@ function AlertCenter() {
 
       if (response.ok) {
         const data = await response.json()
-        setDispatchReceipt(data)
+        receiptPayload = data
         deliveredViaBackendSms = data?.delivery_status === 'DELIVERED_VIA_FAST2SMS_LIVE'
       } else {
         throw new Error('Fallback to client dispatch receipt')
       }
     } catch {
-      setDispatchReceipt({
+      receiptPayload = {
         status: 'SUCCESS',
         dispatch_id: `VARSHA-DISPATCH-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
         target_handset: targetPhone,
@@ -638,26 +652,43 @@ function AlertCenter() {
         delivery_status: 'READY_FOR_HANDSET_DISPATCH',
         timestamp: new Date().toISOString(),
         formatted_message: activeAlertText,
-      })
-    } finally {
-      setDispatching(false)
+      }
+    }
 
-      if (dispatchChannel === 'whatsapp') {
-        const phoneParam = digitsOnly ? `&phone=${digitsOnly}` : ''
-        window.open(
-          `https://api.whatsapp.com/send?text=${encodeURIComponent(activeAlertText)}${phoneParam}`,
-          '_blank'
-        )
-      } else if (dispatchChannel === 'sms' && !deliveredViaBackendSms) {
-        const recipient = digitsOnly ? (digitsOnly.startsWith('91') ? `+${digitsOnly}` : `+91${digitsOnly}`) : ''
-        const smsUrl = recipient
-          ? `sms:${recipient}?&body=${encodeURIComponent(activeAlertText)}`
-          : `sms:?&body=${encodeURIComponent(activeAlertText)}`
+    const metroInfo = DISPATCH_METROS[dispatchCity] || DISPATCH_METROS.chennai
+    const cloudSave = await saveAlertDispatch({
+      dispatchId: receiptPayload?.dispatch_id,
+      cityId: dispatchCity,
+      cityName: metroInfo.name,
+      alertLevel: mode === 'simulation' ? 'RED' : level,
+      channel: dispatchChannel.toUpperCase(),
+      mode,
+      deliveryStatus: receiptPayload?.delivery_status,
+      phoneRaw: judgePhone,
+      shelterName: metroInfo.shelter,
+    })
 
-        const win = window.open(smsUrl, '_blank')
-        if (!win) {
-          window.location.href = smsUrl
-        }
+    setDispatchReceipt({
+      ...receiptPayload,
+      firestore_doc_id: cloudSave?.id || null,
+    })
+    setDispatching(false)
+
+    if (dispatchChannel === 'whatsapp') {
+      const phoneParam = digitsOnly ? `&phone=${digitsOnly}` : ''
+      window.open(
+        `https://api.whatsapp.com/send?text=${encodeURIComponent(activeAlertText)}${phoneParam}`,
+        '_blank'
+      )
+    } else if (dispatchChannel === 'sms' && !deliveredViaBackendSms) {
+      const recipient = digitsOnly ? (digitsOnly.startsWith('91') ? `+${digitsOnly}` : `+91${digitsOnly}`) : ''
+      const smsUrl = recipient
+        ? `sms:${recipient}?&body=${encodeURIComponent(activeAlertText)}`
+        : `sms:?&body=${encodeURIComponent(activeAlertText)}`
+
+      const win = window.open(smsUrl, '_blank')
+      if (!win) {
+        window.location.href = smsUrl
       }
     }
   }
@@ -1334,6 +1365,12 @@ function AlertCenter() {
                         <strong>{dispatchReceipt.provider_note}</strong>
                       </div>
                     )}
+                    {dispatchReceipt.firestore_doc_id && (
+                      <div>
+                        <span>CLOUD FIRESTORE DOC ID:</span>
+                        <strong className="text-emerald">{dispatchReceipt.firestore_doc_id}</strong>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1344,7 +1381,7 @@ function AlertCenter() {
                   <div className="preview-row">
                     <Radio size={14} className="text-cyan" />
                     <span>
-                      <strong>Cloud Adapters:</strong> Open-Meteo (LIVE) • NASA GIBS (LIVE) • OpenWeatherMap ({integrations.openweather_configured ? 'API KEY ACTIVE' : 'ENV KEY READY'}) • Fast2SMS ({integrations.fast2sms_configured ? 'API KEY ACTIVE' : 'NATIVE URI FALLBACK'})
+                      <strong>Cloud Adapters:</strong> Open-Meteo (LIVE) • NASA GIBS (LIVE) • OpenWeatherMap ({integrations.openweather_configured ? 'API KEY ACTIVE' : 'ENV KEY READY'}) • Fast2SMS ({integrations.fast2sms_configured ? 'API KEY ACTIVE' : 'NATIVE URI FALLBACK'}) • Firebase Firestore ({isFirebaseConfigured() ? 'ACTIVE' : 'SETUP IN DATA HUB'})
                     </span>
                   </div>
                 </div>

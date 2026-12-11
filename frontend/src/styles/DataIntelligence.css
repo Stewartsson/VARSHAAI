@@ -792,3 +792,350 @@
     width: 100%;
   }
 }
+
+
+/* ============================================================
+   FIREBASE CLOUD FIRESTORE VAULT
+   ============================================================ */
+
+.firebase-cloud-panel {
+  margin-top: 28px;
+  padding: 24px;
+  border-radius: 16px;
+  border: 1px solid rgba(251, 146, 60, 0.35);
+  background: linear-gradient(145deg, rgba(15, 23, 42, 0.94), rgba(11, 27, 43, 0.96));
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.45);
+}
+
+.firebase-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.firebase-title-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 680px;
+}
+
+.firebase-icon-badge {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: rgba(251, 146, 60, 0.14);
+  border: 1px solid rgba(251, 146, 60, 0.45);
+  color: #fb923c;
+}
+
+.firebase-title-group h2 {
+  margin: 4px 0 6px;
+  font-size: 22px;
+  color: #f8fafc;
+}
+
+.firebase-title-group p {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.firebase-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.firebase-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+}
+
+.firebase-status-pill.connected {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #34d399;
+}
+
+.firebase-status-pill.pending {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.firebase-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  transition: 0.2s ease;
+}
+
+.firebase-btn.primary {
+  background: linear-gradient(135deg, #ea580c, #f97316);
+  border: 1px solid #fb923c;
+  color: #fff;
+}
+
+.firebase-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.firebase-btn.secondary {
+  background: #0f172a;
+  border: 1px solid #334155;
+  color: #e2e8f0;
+}
+
+.firebase-btn.secondary:hover {
+  border-color: #38bdf8;
+}
+
+.firebase-runtime-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid rgba(51, 65, 85, 0.7);
+}
+
+.firebase-runtime-strip div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.firebase-runtime-strip span {
+  font-size: 10px;
+  font-weight: 800;
+  color: #64748b;
+  letter-spacing: 0.8px;
+}
+
+.firebase-runtime-strip strong {
+  font-size: 12px;
+  color: #e2e8f0;
+  word-break: break-word;
+}
+
+.firebase-feedback {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  margin-bottom: 14px;
+}
+
+.firebase-feedback.success {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+.firebase-feedback.error {
+  background: rgba(244, 63, 94, 0.12);
+  border: 1px solid rgba(244, 63, 94, 0.38);
+  color: #fda4af;
+}
+
+.firebase-setup-drawer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  padding: 16px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px dashed rgba(251, 146, 60, 0.45);
+}
+
+.setup-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.setup-col-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #fb923c;
+  font-size: 13px;
+}
+
+.setup-column p {
+  margin: 0;
+  font-size: 12px;
+  color: #94a3b8;
+  line-height: 1.5;
+}
+
+.firebase-env-snippet {
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: #020617;
+  border: 1px solid #1e293b;
+  color: #38bdf8;
+  font-size: 11.5px;
+  overflow-x: auto;
+}
+
+.firebase-config-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #020617;
+  border: 1px solid #334155;
+  color: #e2e8f0;
+  font-family: monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.firebase-inline-err {
+  color: #fda4af;
+  font-size: 12px;
+}
+
+.setup-form-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.firebase-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.firebase-tab-btn {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid #1e293b;
+  background: #0b1626;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.firebase-tab-btn.active {
+  background: rgba(251, 146, 60, 0.16);
+  border-color: #fb923c;
+  color: #fed7aa;
+}
+
+.firebase-docs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.firebase-doc-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 15px;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.52);
+  border: 1px solid rgba(51, 65, 85, 0.65);
+}
+
+.doc-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.doc-top-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.doc-id-chip {
+  font-family: monospace;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+}
+
+.doc-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(251, 146, 60, 0.18);
+  color: #fdba74;
+}
+
+.doc-main strong {
+  font-size: 13px;
+  color: #f1f5f9;
+}
+
+.doc-main small {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.doc-time {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.firebase-empty-state {
+  padding: 22px;
+  text-align: center;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.4);
+  border: 1px dashed #334155;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+@media (max-width: 900px) {
+  .firebase-runtime-strip,
+  .firebase-setup-drawer {
+    grid-template-columns: 1fr;
+  }
+
+  .firebase-doc-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
