@@ -23,11 +23,13 @@ The current live weather prototype uses Open-Meteo.
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import json
 import math
 import os
 import re
+import uuid
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1728,10 +1730,116 @@ def _extract_indian_10digit_mobile(raw_phone: str) -> str:
     return digits if len(digits) == 10 else ""
 
 
+def _mask_phone_for_audit(raw_phone: str) -> str:
+    digits = re.sub(r"\D", "", raw_phone or "")
+    if not digits:
+        return "UNSET"
+    return f"+91-******{digits[-4:]}" if len(digits) >= 4 else "****"
+
+
+async def _send_fast2sms_sms(
+    mobile_10: str,
+    city_id: str,
+    risk_level: str,
+    mode: str = "live",
+    custom_note: str = "",
+) -> dict[str, Any]:
+    """Shared Fast2SMS bulkV2 adapter used by both manual and automatic anomaly dispatchers."""
+    fast2sms_key = os.environ.get("FAST2SMS_API_KEY", "").strip()
+    info = SHELTER_DIRECTORY.get(city_id, SHELTER_DIRECTORY["chennai"])
+    if not fast2sms_key:
+        return {
+            "sent": False,
+            "configured": False,
+            "provider_mode": "CLIENT_URI_HANDSHAKE",
+            "delivery_status": "READY_FOR_HANDSET_DISPATCH",
+            "telecom_carrier": "Client Native SMS / WhatsApp Handshake (No paid SMS key active)",
+            "request_id": None,
+            "provider_note": "Add FAST2SMS_API_KEY on Render backend to enable zero-click carrier SMS.",
+        }
+
+    if not mobile_10:
+        return {
+            "sent": False,
+            "configured": True,
+            "provider_mode": "FAST2SMS_VALIDATION_FALLBACK",
+            "delivery_status": "INVALID_MOBILE_NUMBER",
+            "telecom_carrier": "Fast2SMS Validation Guard",
+            "request_id": None,
+            "provider_note": "Provide a valid 10-digit Indian mobile number (+91 XXXXXXXXXX) for Fast2SMS dispatch.",
+        }
+
+    route = os.environ.get("FAST2SMS_ROUTE", "q").strip()
+    prefix = "AUTO-ANOMALY " if mode == "auto" else ""
+    note_suffix = f" ({custom_note})" if custom_note else ""
+    sms_body = (
+        f"VARSHAAI {prefix}{risk_level or 'RED'} ALERT ({info['city_name']}{note_suffix}): "
+        f"Move to {info['primary_shelter']} ({info['shelter_elevation_m']}m). "
+        f"{info['safe_route']} Help: 1070/112"
+    )[:160]
+
+    payload: dict[str, Any] = {
+        "route": route,
+        "message": sms_body,
+        "language": "english",
+        "flash": 0,
+        "numbers": mobile_10,
+    }
+    if route == "dlt":
+        sender_id = os.environ.get("FAST2SMS_SENDER_ID", "").strip()
+        template_id = os.environ.get("FAST2SMS_TEMPLATE_ID", "").strip()
+        if sender_id:
+            payload["sender_id"] = sender_id
+        if template_id:
+            payload["message"] = template_id
+
+    try:
+        async with httpx.AsyncClient(timeout=8) as client:
+            f2s_res = await client.post(
+                "https://www.fast2sms.com/dev/bulkV2",
+                json=payload,
+                headers={
+                    "authorization": fast2sms_key,
+                    "Content-Type": "application/json",
+                },
+            )
+            f2s_json = f2s_res.json() if f2s_res.content else {}
+            if f2s_res.status_code == 200 and f2s_json.get("return") is True:
+                return {
+                    "sent": True,
+                    "configured": True,
+                    "provider_mode": "FAST2SMS_LIVE_API",
+                    "delivery_status": "DELIVERED_VIA_FAST2SMS_LIVE",
+                    "telecom_carrier": "Fast2SMS Transactional / Quick SMS API",
+                    "request_id": f2s_json.get("request_id"),
+                    "provider_note": str(f2s_json.get("message") or "SMS queued cleanly via Fast2SMS"),
+                }
+            return {
+                "sent": False,
+                "configured": True,
+                "provider_mode": "FAST2SMS_FALLBACK_NATIVE",
+                "delivery_status": "FAST2SMS_GATEWAY_REJECTED",
+                "telecom_carrier": "Fast2SMS API (Fallback active)",
+                "request_id": None,
+                "provider_note": str(
+                    f2s_json.get("message") or f"Fast2SMS HTTP {f2s_res.status_code}"
+                ),
+            }
+    except Exception as exc:
+        return {
+            "sent": False,
+            "configured": True,
+            "provider_mode": "FAST2SMS_FALLBACK_NATIVE",
+            "delivery_status": "FAST2SMS_NETWORK_ERROR",
+            "telecom_carrier": "Fast2SMS Network Retry Fallback",
+            "request_id": None,
+            "provider_note": f"Fast2SMS network fallback ({exc})",
+        }
+
+
 @app.post("/api/alert/dispatch")
 async def dispatch_alert(req: AlertDispatchRequest):
     """Trigger live Fast2SMS SMS delivery (if FAST2SMS_API_KEY configured) or return handset URI payload."""
-    import uuid
     dispatch_id = f"VARSHA-DISPATCH-{uuid.uuid4().hex[:8].upper()}"
     raw_phone = req.phone.strip() if req.phone else ""
     clean_phone = raw_phone if raw_phone else "+91-JUDGE-HANDSET"
@@ -1747,57 +1855,18 @@ async def dispatch_alert(req: AlertDispatchRequest):
     provider_note = None
     request_id = None
 
-    if req.channel.lower() == "sms" and fast2sms_key:
-        if not mobile_10:
-            provider_mode = "FAST2SMS_VALIDATION_FALLBACK"
-            provider_note = "Provide a valid 10-digit Indian mobile number (+91 XXXXXXXXXX) for Fast2SMS dispatch."
-        else:
-            route = os.environ.get("FAST2SMS_ROUTE", "q").strip()
-            sms_body = (
-                f"VARSHAAI {req.risk_level or 'RED'} ALERT ({info['city_name']}): "
-                f"Proceed to {info['primary_shelter']} ({info['shelter_elevation_m']}m). "
-                f"{info['safe_route']} Helpline: 1070 / 112"
-            )[:160]
-            payload: dict[str, Any] = {
-                "route": route,
-                "message": sms_body,
-                "language": "english",
-                "flash": 0,
-                "numbers": mobile_10,
-            }
-            if route == "dlt":
-                sender_id = os.environ.get("FAST2SMS_SENDER_ID", "").strip()
-                template_id = os.environ.get("FAST2SMS_TEMPLATE_ID", "").strip()
-                if sender_id:
-                    payload["sender_id"] = sender_id
-                if template_id:
-                    payload["message"] = template_id
-
-            try:
-                async with httpx.AsyncClient(timeout=8) as client:
-                    f2s_res = await client.post(
-                        "https://www.fast2sms.com/dev/bulkV2",
-                        json=payload,
-                        headers={
-                            "authorization": fast2sms_key,
-                            "Content-Type": "application/json",
-                        },
-                    )
-                    f2s_json = f2s_res.json() if f2s_res.content else {}
-                    if f2s_res.status_code == 200 and f2s_json.get("return") is True:
-                        provider_mode = "FAST2SMS_LIVE_API"
-                        delivery_status = "DELIVERED_VIA_FAST2SMS_LIVE"
-                        telecom_carrier = "Fast2SMS Transactional / Quick SMS API"
-                        request_id = f2s_json.get("request_id")
-                        provider_note = str(f2s_json.get("message") or "SMS queued cleanly via Fast2SMS")
-                    else:
-                        provider_mode = "FAST2SMS_FALLBACK_NATIVE"
-                        provider_note = str(
-                            f2s_json.get("message") or f"Fast2SMS HTTP {f2s_res.status_code} (using native SMS URI)"
-                        )
-            except Exception as exc:
-                provider_mode = "FAST2SMS_FALLBACK_NATIVE"
-                provider_note = f"Fast2SMS network fallback ({exc})"
+    if req.channel.lower() == "sms":
+        sms_result = await _send_fast2sms_sms(
+            mobile_10=mobile_10,
+            city_id=req.city,
+            risk_level=req.risk_level or "RED",
+            mode=req.mode,
+        )
+        provider_mode = sms_result["provider_mode"]
+        delivery_status = sms_result["delivery_status"]
+        telecom_carrier = sms_result["telecom_carrier"]
+        provider_note = sms_result["provider_note"]
+        request_id = sms_result["request_id"]
 
     return {
         "status": "SUCCESS",
@@ -1816,6 +1885,230 @@ async def dispatch_alert(req: AlertDispatchRequest):
         "formatted_message": formatted,
         "shelter_info": info,
     }
+
+
+# ============================================================
+# AUTONOMOUS ANOMALY-TRIGGERED AUTO-SMS WATCHDOG
+# ============================================================
+
+_RISK_RANK = {"GREEN": 0, "YELLOW": 1, "ORANGE": 2, "RED": 3}
+
+_AUTO_MONITOR_CONFIG: dict[str, Any] = {
+    "enabled": os.environ.get("AUTO_ALERT_ENABLED", "false").lower() == "true",
+    "phone": os.environ.get("AUTO_ALERT_PHONE", "").strip(),
+    "watch_scope": "all",
+    "city": "chennai",
+    "threshold_level": "ORANGE",
+    "cooldown_minutes": 30,
+}
+
+# Cooldown tracker: (mobile_10, city_id) -> {"ts": float, "rank": int}
+_AUTO_COOLDOWN_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+_AUTO_AUDIT_LOG: list[dict[str, Any]] = []
+
+
+class AutoMonitorConfigRequest(BaseModel):
+    enabled: bool = True
+    phone: str = ""
+    watch_scope: str = "all"  # 'all' or 'selected'
+    city: str = "chennai"
+    threshold_level: str = "ORANGE"  # 'YELLOW', 'ORANGE', 'RED'
+    cooldown_minutes: int = 30
+
+
+class AutoMonitorEvaluateRequest(BaseModel):
+    phone: Optional[str] = None
+    watch_scope: Optional[str] = None
+    city: Optional[str] = None
+    threshold_level: Optional[str] = None
+    cooldown_minutes: Optional[int] = None
+    simulated_rainfall_mm: Optional[float] = None
+    force_test: bool = False
+    reason: Optional[str] = None
+
+
+def _detect_city_anomaly(city_summary: dict[str, Any], threshold_level: str) -> dict[str, Any] | None:
+    """Detect meteorological / hydrological anomalies across live telemetry using IMD & storm thresholds."""
+    cur = city_summary.get("current_weather") or {}
+    risk = city_summary.get("risk") or {}
+    rain_mm = float(cur.get("precipitation_mm") or 0.0)
+    wind_kmh = float(cur.get("wind_speed_kmh") or 0.0)
+    pressure_hpa = float(cur.get("pressure_hpa") or 1013.0)
+    level = str(risk.get("level") or "GREEN").upper()
+    level_rank = _RISK_RANK.get(level, 0)
+
+    # Secondary synoptic cyclone/squall anomaly escalation
+    if wind_kmh >= 55.0 and pressure_hpa <= 996.0 and level_rank < 2:
+        level = "ORANGE"
+        level_rank = 2
+
+    target_rank = _RISK_RANK.get(threshold_level.upper(), 2)
+    if level_rank >= target_rank:
+        reasons = []
+        if rain_mm >= 2.5:
+            reasons.append(f"Rainfall spike {rain_mm:.1f} mm/hr")
+        elif level_rank >= 1:
+            reasons.append(f"3h forecast surge ({level})")
+        if wind_kmh >= 55.0 and pressure_hpa <= 996.0:
+            reasons.append(f"Cyclonic squall {wind_kmh:.0f} km/h @ {pressure_hpa:.0f} hPa")
+        return {
+            "city_id": city_summary.get("id", "chennai"),
+            "city_name": city_summary.get("name", "Chennai"),
+            "alert_level": level,
+            "rain_mm_hr": round(rain_mm, 1),
+            "wind_speed_kmh": round(wind_kmh, 1),
+            "pressure_hpa": round(pressure_hpa, 1),
+            "reason": " + ".join(reasons) or f"{level} threshold breached",
+        }
+    return None
+
+
+@app.get("/api/alert/auto-monitor/status")
+def get_auto_monitor_status():
+    """Return current autonomous anomaly watchdog configuration and recent auto-dispatch audit entries."""
+    return {
+        "status": "success",
+        "enabled": _AUTO_MONITOR_CONFIG["enabled"],
+        "phone_masked": _mask_phone_for_audit(_AUTO_MONITOR_CONFIG["phone"]),
+        "watch_scope": _AUTO_MONITOR_CONFIG["watch_scope"],
+        "city": _AUTO_MONITOR_CONFIG["city"],
+        "threshold_level": _AUTO_MONITOR_CONFIG["threshold_level"],
+        "cooldown_minutes": _AUTO_MONITOR_CONFIG["cooldown_minutes"],
+        "fast2sms_configured": bool(os.environ.get("FAST2SMS_API_KEY", "").strip()),
+        "recent_events": _AUTO_AUDIT_LOG[:10],
+    }
+
+
+@app.post("/api/alert/auto-monitor/config")
+def update_auto_monitor_config(req: AutoMonitorConfigRequest):
+    """Arm or update autonomous anomaly SMS watchdog rules."""
+    _AUTO_MONITOR_CONFIG["enabled"] = bool(req.enabled)
+    if req.phone is not None:
+        _AUTO_MONITOR_CONFIG["phone"] = req.phone.strip()
+    _AUTO_MONITOR_CONFIG["watch_scope"] = "selected" if req.watch_scope == "selected" else "all"
+    _AUTO_MONITOR_CONFIG["city"] = req.city if req.city in SHELTER_DIRECTORY else "chennai"
+    _AUTO_MONITOR_CONFIG["threshold_level"] = req.threshold_level.upper() if req.threshold_level.upper() in _RISK_RANK else "ORANGE"
+    _AUTO_MONITOR_CONFIG["cooldown_minutes"] = max(1, min(1440, int(req.cooldown_minutes)))
+    return get_auto_monitor_status()
+
+
+@app.post("/api/alert/auto-monitor/evaluate")
+async def evaluate_and_dispatch_anomalies(req: AutoMonitorEvaluateRequest | None = None):
+    """Evaluate live metro weather for flood anomalies and automatically dispatch Fast2SMS without manual click."""
+    import time
+
+    req = req or AutoMonitorEvaluateRequest()
+    target_phone = (req.phone if req.phone is not None else _AUTO_MONITOR_CONFIG["phone"]).strip()
+    mobile_10 = _extract_indian_10digit_mobile(target_phone)
+    scope = req.watch_scope or _AUTO_MONITOR_CONFIG["watch_scope"]
+    city_target = req.city or _AUTO_MONITOR_CONFIG["city"]
+    threshold_level = (req.threshold_level or _AUTO_MONITOR_CONFIG["threshold_level"]).upper()
+    cooldown_min = req.cooldown_minutes if req.cooldown_minutes is not None else _AUTO_MONITOR_CONFIG["cooldown_minutes"]
+
+    anomalies: list[dict[str, Any]] = []
+    if req.force_test or (req.simulated_rainfall_mm is not None and req.simulated_rainfall_mm >= 2.5):
+        sim_rain = float(req.simulated_rainfall_mm if req.simulated_rainfall_mm is not None else 180.0)
+        sim_level = "RED" if sim_rain >= 35.0 else "ORANGE" if sim_rain >= 15.0 else "YELLOW"
+        info = SHELTER_DIRECTORY.get(city_target, SHELTER_DIRECTORY["chennai"])
+        anomalies.append({
+            "city_id": city_target,
+            "city_name": info["city_name"],
+            "alert_level": sim_level,
+            "rain_mm_hr": round(sim_rain, 1),
+            "wind_speed_kmh": 62.0,
+            "pressure_hpa": 994.0,
+            "reason": req.reason or f"Cloudburst anomaly ({sim_rain:.1f} mm/hr) above {threshold_level}",
+        })
+    else:
+        summaries = await get_all_cities_summary()
+        for c in summaries:
+            if scope == "selected" and c.get("id") != city_target:
+                continue
+            hit = _detect_city_anomaly(c, threshold_level)
+            if hit:
+                anomalies.append(hit)
+
+    dispatches: list[dict[str, Any]] = []
+    now_ts = time.time()
+    for anomaly in anomalies:
+        cid = anomaly["city_id"]
+        rank = _RISK_RANK.get(anomaly["alert_level"], 2)
+        cd_key = (mobile_10 or "no-phone", cid)
+        prev = _AUTO_COOLDOWN_CACHE.get(cd_key)
+        in_cooldown = bool(
+            not req.force_test
+            and prev
+            and (now_ts - prev["ts"]) < (cooldown_min * 60)
+            and rank <= prev["rank"]
+        )
+        if in_cooldown:
+            dispatches.append({
+                "dispatch_id": None,
+                "city_id": cid,
+                "city_name": anomaly["city_name"],
+                "alert_level": anomaly["alert_level"],
+                "delivery_status": "COOLDOWN_DEDUPLICATED",
+                "reason": anomaly["reason"],
+                "provider_note": f"Skipped duplicate auto-SMS within {cooldown_min}m cooldown.",
+            })
+            continue
+
+        dispatch_id = f"VARSHA-AUTO-{uuid.uuid4().hex[:8].upper()}"
+        sms_res = await _send_fast2sms_sms(
+            mobile_10=mobile_10,
+            city_id=cid,
+            risk_level=anomaly["alert_level"],
+            mode="auto",
+            custom_note=f"{anomaly['rain_mm_hr']} mm/hr",
+        )
+        if sms_res["sent"] or not sms_res["configured"]:
+            _AUTO_COOLDOWN_CACHE[cd_key] = {"ts": now_ts, "rank": rank}
+
+        delivery_stat = (
+            "AUTO_SMS_SENT_FAST2SMS"
+            if sms_res["sent"]
+            else "AUTO_TRIGGER_AWAITING_SMS_KEY"
+            if not sms_res["configured"]
+            else sms_res["delivery_status"]
+        )
+        entry = {
+            "dispatch_id": dispatch_id,
+            "city_id": cid,
+            "city_name": anomaly["city_name"],
+            "alert_level": anomaly["alert_level"],
+            "rain_mm_hr": anomaly["rain_mm_hr"],
+            "reason": anomaly["reason"],
+            "phone_masked": _mask_phone_for_audit(target_phone),
+            "delivery_status": delivery_stat,
+            "provider_mode": sms_res["provider_mode"],
+            "fast2sms_configured": sms_res["configured"],
+            "request_id": sms_res["request_id"],
+            "provider_note": sms_res["provider_note"],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+        dispatches.append(entry)
+        _AUTO_AUDIT_LOG.insert(0, entry)
+        del _AUTO_AUDIT_LOG[20:]
+
+    return {
+        "status": "success",
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "anomalies_detected": len(anomalies),
+        "triggered": any(d.get("dispatch_id") for d in dispatches),
+        "dispatches": dispatches,
+        "anomalies": anomalies,
+    }
+
+
+async def _auto_monitor_background_loop():
+    """Periodic background watchdog when AUTO_ALERT_ENABLED=true on the API server."""
+    while True:
+        await asyncio.sleep(300)
+        if _AUTO_MONITOR_CONFIG.get("enabled") and _AUTO_MONITOR_CONFIG.get("phone"):
+            try:
+                await evaluate_and_dispatch_anomalies()
+            except Exception:
+                pass
 
 
 class TriageVerifyRequest(BaseModel):
@@ -1956,6 +2249,8 @@ async def simulate_drainage_stress(req: StressSimulationRequest):
 
 @app.on_event("startup")
 async def startup_event():
+    if _AUTO_MONITOR_CONFIG.get("enabled") and _AUTO_MONITOR_CONFIG.get("phone"):
+        asyncio.create_task(_auto_monitor_background_loop())
 
     print()
     print("=" * 70)
