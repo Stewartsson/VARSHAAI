@@ -172,16 +172,59 @@ function FirebaseCloudPanel() {
     }
   }
 
+  function parseFlexibleFirebaseConfig(rawInput) {
+    const raw = String(rawInput || '').trim()
+    try {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object') return parsed
+    } catch {
+      // Fall through to JS object / env-snippet parser
+    }
+
+    const keys = [
+      'apiKey',
+      'authDomain',
+      'projectId',
+      'storageBucket',
+      'messagingSenderId',
+      'appId',
+      'measurementId',
+      'databaseId',
+    ]
+    const extracted = {}
+    for (const key of keys) {
+      const re = new RegExp(`(?:["']?${key}["']?\\s*:\\s*)(["'\`])([^"'\`]+)\\1`)
+      const match = raw.match(re)
+      if (match) extracted[key] = match[2].trim()
+    }
+
+    const envMap = {
+      VITE_FIREBASE_API_KEY: 'apiKey',
+      VITE_FIREBASE_AUTH_DOMAIN: 'authDomain',
+      VITE_FIREBASE_PROJECT_ID: 'projectId',
+      VITE_FIREBASE_STORAGE_BUCKET: 'storageBucket',
+      VITE_FIREBASE_MESSAGING_SENDER_ID: 'messagingSenderId',
+      VITE_FIREBASE_APP_ID: 'appId',
+      VITE_FIREBASE_DATABASE_ID: 'databaseId',
+    }
+    for (const [envKey, cfgKey] of Object.entries(envMap)) {
+      if (!extracted[cfgKey]) {
+        const reEnv = new RegExp(`${envKey}\\s*=\\s*["']?([^"'\\r\\n]+)["']?`)
+        const mEnv = raw.match(reEnv)
+        if (mEnv) extracted[cfgKey] = mEnv[1].trim()
+      }
+    }
+
+    return extracted
+  }
+
   async function handleConnectJson(e) {
     e.preventDefault()
     setConfigError('')
     setSyncMessage('')
     try {
-      const cleaned = configInput
-        .replace(/const\s+firebaseConfig\s*=\s*/i, '')
-        .replace(/;\s*$/, '')
-        .replace(/(['"])?([a-zA-Z0-9_]+)(['"])?\s*:/g, '"$2":')
-      const res = await saveCustomFirebaseConfig(cleaned)
+      const parsedConfig = parseFlexibleFirebaseConfig(configInput)
+      const res = await saveCustomFirebaseConfig(parsedConfig)
       if (res?.db) {
         setSyncMessage(`Connected live to Cloud Firestore project: ${getFirebaseStatus().projectId}`)
         setShowConfigDrawer(false)
@@ -189,7 +232,7 @@ function FirebaseCloudPanel() {
         setConfigError('Could not initialize Firebase App from provided config.')
       }
     } catch (err) {
-      setConfigError(err?.message || 'Paste a valid JSON firebaseConfig object with apiKey, projectId, and appId.')
+      setConfigError(err?.message || 'Paste your firebaseConfig object (with apiKey, projectId, and appId).')
     }
   }
 
@@ -340,7 +383,7 @@ VITE_FIREBASE_APP_ID=1:123456789:web:abcdef`}</pre>
               rows={6}
               value={configInput}
               onChange={(e) => setConfigInput(e.target.value)}
-              placeholder='Paste your firebaseConfig JSON object here: {"apiKey":"...", "projectId":"...", "appId":"..."}'
+              placeholder='Paste Firebase Console const firebaseConfig = { ... } snippet OR JSON OR VITE_FIREBASE_* lines'
               className="firebase-config-textarea"
             />
             {configError && <div className="firebase-inline-err">{configError}</div>}
